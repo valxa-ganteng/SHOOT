@@ -1,0 +1,75 @@
+name: Unity Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      targetPlatform:
+        description: Target build non-WebGL
+        type: choice
+        required: true
+        default: Android
+        options:
+          - Android
+          - StandaloneWindows64
+          - StandaloneLinux64
+          - StandaloneOSX
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ github.event.inputs.targetPlatform || 'Android' }}
+    runs-on: ${{ github.event.inputs.targetPlatform == 'StandaloneOSX' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+
+      - name: Validate Unity license secrets
+        shell: bash
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        run: |
+          if [[ -z "$UNITY_LICENSE" && ( -z "$UNITY_EMAIL" || -z "$UNITY_PASSWORD" || -z "$UNITY_SERIAL" ) ]]; then
+            echo "::error::Set UNITY_LICENSE or UNITY_EMAIL, UNITY_PASSWORD, and UNITY_SERIAL in repository Actions secrets."
+            exit 1
+          fi
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: ${{ vars.UNITY_PROJECT_PATH || '.' }}/Library
+          key: Library-${{ runner.os }}-${{ github.event.inputs.targetPlatform || 'Android' }}-${{ hashFiles('**/Assets/**', '**/Packages/**', '**/ProjectSettings/**') }}
+          restore-keys: |
+            Library-${{ runner.os }}-${{ github.event.inputs.targetPlatform || 'Android' }}-
+
+      - name: Build Unity player
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
+        with:
+          targetPlatform: ${{ github.event.inputs.targetPlatform || 'Android' }}
+          projectPath: ${{ vars.UNITY_PROJECT_PATH || '.' }}
+          androidExportType: androidPackage
+          buildsPath: build
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Unity-${{ github.event.inputs.targetPlatform || 'Android' }}-${{ github.run_number }}
+          path: build/${{ github.event.inputs.targetPlatform || 'Android' }}
+          if-no-files-found: error
+          retention-days: 14
